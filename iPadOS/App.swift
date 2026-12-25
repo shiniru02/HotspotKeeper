@@ -4,6 +4,7 @@ import AppIntents
 @main
 struct HotspotKeeperApp: App {
     @StateObject private var keeper = Keeper.shared
+    @StateObject private var updates = UpdateCenter()
 
     init() { S.registerDefaults() }
 
@@ -13,6 +14,11 @@ struct HotspotKeeperApp: App {
                 SettingsView()
             }
             .environmentObject(keeper)
+            .environmentObject(updates)
+            // Уведомление о новой версии — поверх всего интерфейса.
+            .overlay(alignment: .top) { UpdateBanner().environmentObject(updates) }
+            .sheet(item: $updates.shareFile) { url in ShareSheet(items: [url]) }
+            .task { await updates.check(manual: false) }
             // Запасной путь для Команд: «Открыть URL» hotspotkeeper://reconnect
             .onOpenURL { url in
                 guard url.host == "reconnect" else { return }

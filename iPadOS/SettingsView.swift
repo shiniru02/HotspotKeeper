@@ -11,9 +11,7 @@ struct SettingsView: View {
     @State private var sheet: InfoSheet?
     @State private var searching = false
     @State private var found: [String]?
-    @State private var updateText: String?
-    @State private var updateURL: URL?
-    @State private var checkingUpdate = false
+    @EnvironmentObject var updates: UpdateCenter
     @State private var shareURL: URL?
 
     var body: some View {
@@ -126,10 +124,12 @@ struct SettingsView: View {
 
             Section("Программа") {
                 row("Версия", nil) { Text(Updates.currentVersion).foregroundStyle(.secondary) }
-                row("Обновления", updateText ?? "Проверить новую версию на GitHub.") {
-                    if checkingUpdate { ProgressView() }
-                    else if let updateURL { Link("Открыть…", destination: updateURL) }
-                    else { Button("Проверить") { Task { await checkUpdate() } } }
+                row("Обновления", updates.statusText ?? "Проверить новую версию на GitHub.") {
+                    if updates.checking || updates.downloading { ProgressView() }
+                    else if let r = updates.available {
+                        Button("Скачать \(r.version)…") { Task { await updates.download() } }
+                    }
+                    else { Button("Проверить") { Task { await updates.check(manual: true) } } }
                 }
                 NavigationLink {
                     LogView()
@@ -177,22 +177,6 @@ struct SettingsView: View {
         found = names
         searching = false
         if target.isEmpty, names.count == 1 { target = names[0] }
-    }
-
-    private func checkUpdate() async {
-        checkingUpdate = true
-        defer { checkingUpdate = false }
-        switch await Updates.latest() {
-        case .success(let (ver, url)):
-            if Updates.isNewer(ver, than: Updates.currentVersion) {
-                updateText = "Доступна версия \(ver)."
-                updateURL = url
-            } else {
-                updateText = "Установлена последняя версия."
-            }
-        case .failure:
-            updateText = "Не удалось проверить (нет интернета?)."
-        }
     }
 
     /// Строка в стиле System Settings: заголовок + описание слева, контрол справа.

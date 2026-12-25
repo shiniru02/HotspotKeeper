@@ -30,7 +30,7 @@ echo "→ Swift + линковка"
 cat > "$BUILD/protocols.json" <<'JSON'
 ["AppIntent","AppEntity","TransientAppEntity","AppEnum","EntityQuery","AppShortcutsProvider","AppShortcutProviding","DynamicOptionsProvider","AppIntentsPackage","_IntentValue","_AssistantIntentsProvider"]
 JSON
-SWIFT_SRCS=("$PROJ/App.swift" "$PROJ/Keeper.swift" "$PROJ/SettingsView.swift")
+SWIFT_SRCS=("$PROJ/App.swift" "$PROJ/Keeper.swift" "$PROJ/SettingsView.swift" "$PROJ/UpdateBanner.swift")
 xcrun -sdk $PLAT swiftc \
   -sdk "$SDK" -target "$TARGET" -module-name "$APPBIN" -wmo -O \
   -import-objc-header "$PROJ/Bridging-Header.h" \

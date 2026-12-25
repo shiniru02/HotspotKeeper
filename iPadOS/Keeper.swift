@@ -349,19 +349,26 @@ enum Updates {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
     }
 
-    /// (последняя версия, ссылка на релиз) или ошибка.
-    static func latest() async -> Result<(String, URL), Error> {
+    struct Release { let version: String; let page: URL; let ipa: URL? }
+
+    /// Последний релиз iPad или ошибка.
+    static func latest() async -> Result<Release, Error> {
         do {
             let url = URL(string: "https://api.github.com/repositories/\(kRepoID)/releases?per_page=100")!
             let (data, _) = try await URLSession.shared.data(from: url)
             let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
-            var best: (String, URL)?
+            var best: Release?
             for r in list where r["draft"] as? Bool != true && r["prerelease"] as? Bool != true {
                 guard let tag = r["tag_name"] as? String,
                       tag.range(of: #"^ipad-v\d+(\.\d+)*$"#, options: .regularExpression) != nil,
                       let page = (r["html_url"] as? String).flatMap({ URL(string: $0) }) else { continue }
                 let v = String(tag.dropFirst("ipad-v".count))
-                if best == nil || isNewer(v, than: best!.0) { best = (v, page) }
+                let assets = r["assets"] as? [[String: Any]] ?? []
+                let ipa = assets.compactMap { a -> URL? in
+                    guard let n = a["name"] as? String, n.hasSuffix(".ipa") else { return nil }
+                    return (a["browser_download_url"] as? String).flatMap(URL.init(string:))
+                }.first
+                if best == nil || isNewer(v, than: best!.version) { best = Release(version: v, page: page, ipa: ipa) }
             }
             guard let best else { throw URLError(.badServerResponse) }
             return .success(best)
