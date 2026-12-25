@@ -5,6 +5,8 @@ struct SettingsView: View {
     @AppStorage("targetDevice") private var target = ""
     @AppStorage("wakeTimeout") private var wakeTimeout = 25
     @AppStorage("wakeAttempts") private var wakeAttempts = 3
+    @AppStorage("pauseMinutes") private var pauseMinutes = 60
+    @AppStorage("graceWifi") private var graceWifi = 5
 
     @State private var sheet: InfoSheet?
     @State private var searching = false
@@ -12,9 +14,24 @@ struct SettingsView: View {
     @State private var updateText: String?
     @State private var updateURL: URL?
     @State private var checkingUpdate = false
+    @State private var shareURL: URL?
 
     var body: some View {
         Form {
+            // Автозапуск — первым: без него страж не сработает при обрыве.
+            Section {
+                row("Быстрая команда", "«\(Setup.shortcutName)» в Командах.") {
+                    Button("Добавить…") { share(.manual) }
+                }
+                row("Автоматизация", "Сама запускается при обрыве Wi‑Fi.") {
+                    Button("Добавить…") { share(.auto) }
+                }
+            } header: {
+                Text("Автозапуск")
+            } footer: {
+                Text("Автоматизацию iOS добавляет выключенной — включи её в Командах → Автоматизация.")
+            }
+
             // Статус
             Section {
                 HStack(spacing: 14) {
@@ -30,23 +47,28 @@ struct SettingsView: View {
                     if case .working = keeper.state { ProgressView() }
                 }
                 .padding(.vertical, 6)
-                Button {
-                    Task { await keeper.reconnect(source: "вручную") }
-                } label: {
-                    Label("Подключиться сейчас", systemImage: "antenna.radiowaves.left.and.right")
+                if keeper.autoRun {
+                    Button { keeper.skip() } label: {
+                        Label("Не сейчас", systemImage: "pause.circle")
+                    }
+                } else {
+                    Button {
+                        Task { await keeper.reconnect(source: "вручную", auto: false) }
+                    } label: {
+                        Label("Подключиться сейчас", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+                    .disabled(isWorking)
                 }
-                .disabled(isWorking)
-            }
-
-            Section("Батарея") {
-                row("🔋 Влияние на батарею", "iPhone ≈ 8–20%/час — оценки пользователей, не Apple.") {
-                    Button("Подробнее") { sheet = .battery }
+                if case .paused = keeper.state {
+                    Button { keeper.resume() } label: {
+                        Label("Снять паузу", systemImage: "play.circle")
+                    }
                 }
             }
 
             Section("Телефон") {
-                row("Имя iPhone", "Пусто — первый найденный.") {
-                    TextField("первый найденный", text: $target)
+                row("Имя iPhone", "Имя из списка Bluetooth.") {
+                    TextField(suggested ?? "первый найденный", text: $target)
                         .multilineTextAlignment(.trailing)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -54,12 +76,12 @@ struct SettingsView: View {
                 }
                 row("Проверить телефон", "Найти iPhone по Bluetooth.") {
                     if searching { ProgressView() } else {
-                        Button("Проверить") { Task { await search() } }
+                        Button("Проверить…") { Task { await search() } }
                     }
                 }
                 if let found {
                     if found.isEmpty {
-                        Text("Ничего не найдено. Bluetooth включён? iPhone рядом и с тем же Apple ID или в семье?")
+                        Text("Не найден. Bluetooth включён, iPhone рядом, тот же Apple ID?")
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
                         ForEach(found, id: \.self) { name in
@@ -82,29 +104,31 @@ struct SettingsView: View {
             }
 
             Section("Переподключение") {
+                row("Ждать знакомую Wi‑Fi", "Дать iPad подключиться к Wi‑Fi перед хотспотом.") {
+                    Stepper(graceWifi == 0 ? "Нет" : "\(graceWifi) с", value: $graceWifi, in: 0...30, step: 5).fixedSize()
+                }
                 row("Ждать ответ телефона", "Предел ожидания по Bluetooth.") {
                     Stepper("\(wakeTimeout) с", value: $wakeTimeout, in: 5...60, step: 5).fixedSize()
                 }
                 row("Попыток пробуждения", nil) {
                     Stepper("\(wakeAttempts)", value: $wakeAttempts, in: 1...5).fixedSize()
                 }
-            }
-
-            Section {
-                row("Автозапуск из Команд", "При обрыве хотспота — одно нажатие «Подключиться».") {
-                    Button("Как настроить") { sheet = .shortcuts }
+                row("Пауза после отмены", "Сам отключился — автозапуск молчит.") {
+                    Picker("", selection: $pauseMinutes) {
+                        Text("15 мин").tag(15)
+                        Text("1 час").tag(60)
+                        Text("3 часа").tag(180)
+                        Text("До ручного").tag(0)
+                    }
+                    .labelsHidden().fixedSize()
                 }
-            } header: {
-                Text("Автоматически")
-            } footer: {
-                Text("iOS не даёт приложениям работать в фоне постоянно, поэтому страж запускается автоматизацией Команд в момент обрыва Wi‑Fi.")
             }
 
             Section("Программа") {
                 row("Версия", nil) { Text(Updates.currentVersion).foregroundStyle(.secondary) }
                 row("Обновления", updateText ?? "Проверить новую версию на GitHub.") {
                     if checkingUpdate { ProgressView() }
-                    else if let updateURL { Link("Открыть", destination: updateURL) }
+                    else if let updateURL { Link("Открыть…", destination: updateURL) }
                     else { Button("Проверить") { Task { await checkUpdate() } } }
                 }
                 NavigationLink {
@@ -116,12 +140,27 @@ struct SettingsView: View {
                     }
                 }
                 row("О программе", "Как устроено.") {
-                    Button("Показать") { sheet = .about }
+                    Button("Показать…") { sheet = .about }
+                }
+                row("Влияние на батарею", "Что тратит хотспот.") {
+                    Button("Подробнее…") { sheet = .battery }
                 }
             }
         }
         .navigationTitle("HotspotKeeper")
-        .sheet(item: $sheet) { s in InfoSheetView(kind: s) }
+        .sheet(item: $sheet) { s in
+            InfoSheetView(kind: s)
+        }
+        .sheet(item: $shareURL) { url in ShareSheet(items: [url]) }
+        // Имя телефона подставляется само: ищем iPhone при первом открытии.
+        .task { if target.isEmpty && found == nil { await search() } }
+    }
+
+    private var suggested: String? { found?.first }
+
+    private func share(_ kind: Setup.Kind) {
+        do { shareURL = try Setup.shortcutFile(kind) }
+        catch { keeper.log("Команда: \(error.localizedDescription)") }
     }
 
     private var isWorking: Bool {
@@ -137,6 +176,7 @@ struct SettingsView: View {
         let (names, _) = await keeper.listDevices()
         found = names
         searching = false
+        if target.isEmpty, names.count == 1 { target = names[0] }
     }
 
     private func checkUpdate() async {
@@ -208,7 +248,7 @@ struct LogView: View {
 // MARK: - Справка
 
 enum InfoSheet: String, Identifiable {
-    case battery, shortcuts, about
+    case battery, about
     var id: String { rawValue }
 }
 
@@ -232,7 +272,6 @@ struct InfoSheetView: View {
     private var title: String {
         switch kind {
         case .battery: return "Влияние на батарею"
-        case .shortcuts: return "Автозапуск из Команд"
         case .about: return "О программе"
         }
     }
@@ -244,20 +283,6 @@ struct InfoSheetView: View {
             **iPhone.** Главный расход — сама раздача: iPhone работает одновременно сотовым модемом и Wi‑Fi‑роутером. По оценкам пользователей (не данные Apple) это ≈ 8–20% заряда в час, в зависимости от модели, трафика и сигнала. От программы это не зависит: ручное подключение тратит столько же.
 
             **iPad.** Страж не работает в фоне постоянно: он запускается только при обрыве (из Команд или кнопкой) и живёт несколько секунд. Bluetooth‑поиск включается только на это время. Расход пренебрежимо мал.
-            """
-        case .shortcuts:
-            return """
-            Страж запускается автоматизацией в момент, когда iPad отключился от хотспота.
-
-            1. Открой **Команды → Автоматизация → «+»**.
-            2. Выбери **Wi‑Fi**, укажи сеть хотспота (например, «iPhone …») и событие **«Отключена»**.
-            3. Включи **«Запускать сразу»**, выключи «Уведомлять при запуске».
-            4. Действие: найди **«Переподключить к хотспоту»** (HotspotKeeper).
-               Если его нет — добавь **«Открыть URL»** с адресом `hotspotkeeper://reconnect`.
-
-            При обрыве страж разбудит iPhone, а iOS спросит **«Подключиться?»** — нажми «Подключиться». Это окно iOS показывает всегда, обойти его нельзя.
-
-            Можно добавить и вторую автоматизацию — на отключение от домашней сети, чтобы при уходе из дома iPad сразу переходил на телефон.
             """
         case .about:
             return """
@@ -275,4 +300,39 @@ struct InfoSheetView: View {
             """
         }
     }
+}
+
+// MARK: - Автозапуск
+
+enum Setup {
+    static let shortcutName = "Переподключение"
+    static let automationName = "Переподключение при обрыве"
+
+    /// manual — просто команда; auto — с условием «iPad отключается от Wi‑Fi»:
+    /// при добавлении Команды сразу заводят её как автоматизацию.
+    enum Kind { case manual, auto }
+
+    /// Подписанные команды лежат в бандле (подписаны на Mac при сборке).
+    /// Копируем с понятным именем — так оно видно в окне «Добавить команду».
+    static func shortcutFile(_ kind: Kind) throws -> URL {
+        let res = kind == .auto ? "Auto" : "Reconnect"
+        guard let src = Bundle.main.url(forResource: res, withExtension: "shortcut") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let name = kind == .auto ? automationName : shortcutName
+        let dst = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).shortcut")
+        try? FileManager.default.removeItem(at: dst)
+        try FileManager.default.copyItem(at: src, to: dst)
+        return dst
+    }
+}
+
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }

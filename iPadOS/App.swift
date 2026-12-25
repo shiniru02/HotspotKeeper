@@ -29,10 +29,17 @@ struct ReconnectIntent: AppIntent {
     static var description = IntentDescription("Будит Личную точку доступа iPhone по Bluetooth и подключает iPad. iOS спросит «Подключиться?».")
     static var openAppWhenRun: Bool = false
 
+    /// Вкл. в автоматизации «при обрыве»: учитывает паузу и знакомую Wi‑Fi.
+    /// Выкл. (быстрая команда) — переподключает сразу, как кнопка в программе.
+    @Parameter(title: "Из автоматизации", default: false)
+    var fromAutomation: Bool
+
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         S.registerDefaults()
-        let (_, msg) = await Keeper.shared.reconnect(source: "Команды")
+        // 25 с: Команды дают действию в фоне ~30 с, иначе «не завершилась по неизвестной причине».
+        let (_, msg) = await Keeper.shared.reconnect(
+            source: fromAutomation ? "автоматизация" : "Команды", auto: fromAutomation, budget: 25)
         return .result(dialog: IntentDialog(stringLiteral: msg))
     }
 }
@@ -41,7 +48,7 @@ struct KeeperShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: ReconnectIntent(),
                     phrases: ["Переподключить \(.applicationName)"],
-                    shortTitle: "Переподключить к хотспоту",
+                    shortTitle: "Переподключение",
                     systemImageName: "personalhotspot")
     }
 }
